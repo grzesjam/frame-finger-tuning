@@ -87,7 +87,7 @@ The headset filters each mapped finger and thumb position before generating the 
 
 ![PC setup and sync status with example addresses](docs/desktop-en.png)
 
-**Linux PC (x86-64).** The same launcher runs natively; build it as described in [Build and test](#build-and-test). Use the GUI or the CLI:
+**Linux PC (x86-64).** The same launcher runs natively. Download `FrameFingerTuning-linux-x86_64` from the **Build** workflow artifacts, or build it as described in [Build and test](#build-and-test). See [docs/LINUX.md](docs/LINUX.md) for semi-manual deployment over SSH and for manual removal. Use the GUI or the CLI:
 
 ```sh
 ./FrameFingerTuning          # GUI
@@ -155,15 +155,16 @@ cargo fetch --locked
 
 The build runs tests and checks the embedded archive. Find the EXE under `build/windows/`. The older bootstrap script targets an upstream release. Use the build scripts above for this fork.
 
-On Linux x86-64, install Rust and Python 3. Build the headset archive on ARM64 as above, or copy it out of a release EXE of the same version:
+On Linux x86-64, install Rust and Python 3, then run:
 
 ```sh
 cargo fetch --locked
-python3 scripts/extract-headset-package.py FrameFingerTuning-1.0.0.exe FrameFingerTuning-ARM64.tar.gz
 scripts/build-linux.sh FrameFingerTuning-ARM64.tar.gz
 ```
 
-Find the launcher under `build/linux/`.
+Find the launcher under `build/linux/`. The headset archive comes from `build-headset.sh` on ARM64. You can also copy it out of a release EXE of the same version with `python3 scripts/extract-headset-package.py FrameFingerTuning-1.1.0.exe`.
+
+[`.github/workflows/linux.yml`](.github/workflows/linux.yml) builds the headset archive and the Linux PC package from source and uploads the PC package as the `FrameFingerTuning-linux-x86_64` artifact.
 
 [MIT license](LICENSE) · [Attribution](NOTICE.md) · [OpenVR license](third_party/openvr-driver/LICENSE) · [Third-party notices](scripts/THIRD-PARTY-NOTICES.txt)
 
