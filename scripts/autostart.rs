@@ -1,7 +1,6 @@
 use super::*;
 use std::{
     ffi::{c_char, c_void, CString},
-    os::windows::process::CommandExt,
     thread,
     time::Duration,
 };
@@ -34,26 +33,36 @@ pub fn manifest(cmd: &str) -> io::Result<()> {
 }
 // PC-only updates stage the receiver without starting a second instance.
 pub fn stage_files(root: &std::path::Path) -> io::Result<()> {
-    let exe = root.join("FrameCurlAuto.exe");
+    let exe = root.join(AUTO_EXE);
     let path = root.join("framecurl-auto.vrmanifest");
     fs::create_dir_all(&root)?;
     if fs::read(&exe).ok().as_deref() != Some(BINARY) {
         if exe.exists() {
             fs::rename(&exe, root.join("FrameCurlAuto.previous"))?
         }
-        if let Err(err) = fs::write(&exe, BINARY) {
+        if let Err(err) = fs::write(&exe, BINARY).and_then(|_| executable(&exe)) {
+            let _ = fs::remove_file(&exe);
             let _ = fs::rename(root.join("FrameCurlAuto.previous"), &exe);
             return Err(err);
         }
     }
     let _ = fs::remove_file(root.join("FrameCurlAuto.previous"));
-    let m = serde_json::json!({"source":"builtin","applications":[{"app_key":KEY.to_str().unwrap(),"launch_type":"binary","binary_path_windows":exe,"is_dashboard_overlay":true,"strings":{"en_us":{"name":"Frame Finger Auto Sync"},"zh_cn":{"name":"Frame 指尖调校 · 自动同步"}}}]});
+    let m = serde_json::json!({"source":"builtin","applications":[{"app_key":KEY.to_str().unwrap(),"launch_type":"binary",BINARY_KEY:exe,"is_dashboard_overlay":true,"strings":{"en_us":{"name":"Frame Finger Auto Sync"},"zh_cn":{"name":"Frame 指尖调校 · 自动同步"}}}]});
     fs::write(&path, serde_json::to_vec_pretty(&m)?)?;
+    Ok(())
+}
+#[cfg(not(windows))]
+fn executable(p: &std::path::Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(0o755))
+}
+#[cfg(windows)]
+fn executable(_: &std::path::Path) -> io::Result<()> {
     Ok(())
 }
 pub fn manifest_status(cmd: &str) -> io::Result<bool> {
     let root = pc_dir()?;
-    let exe = root.join("FrameCurlAuto.exe");
+    let exe = root.join(AUTO_EXE);
     let path = root.join("framecurl-auto.vrmanifest");
     if matches!(cmd, "enable" | "register") {
         stage_files(&root)?;
@@ -63,7 +72,7 @@ pub fn manifest_status(cmd: &str) -> io::Result<bool> {
     if !pc_config::running()? {
         return pc_config::offline(if cmd == "register" { "enable" } else { cmd }, &root, &path);
     }
-    let libpath = reg()?.with_file_name("openvr_api.dll");
+    let libpath = openvr_lib()?;
     let file = CString::new(path.to_string_lossy().as_bytes()).map_err(io::Error::other)?;
     let k = KEY.as_ptr();
     unsafe {
@@ -141,9 +150,9 @@ pub fn manifest_status(cmd: &str) -> io::Result<bool> {
         if cmd == "enable" || cmd == "launch" {
             let code = (a.launch)(k);
             if code != 0 {
-                Command::new(exe)
-                    .creation_flags(0x08000000)
-                    .stdin(Stdio::null())
+                let mut cmd = Command::new(exe);
+                hide(&mut cmd);
+                cmd.stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .spawn()?;
@@ -160,13 +169,20 @@ fn pair_id() -> io::Result<String> {
         }
     }
     let mut bytes = [0u8; 16];
-    #[link(name = "bcrypt")]
-    extern "system" {
-        fn BCryptGenRandom(h: usize, data: *mut u8, len: u32, flags: u32) -> i32;
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(h: usize, data: *mut u8, len: u32, flags: u32) -> i32;
+        }
+        if unsafe { BCryptGenRandom(0, bytes.as_mut_ptr(), bytes.len() as u32, 2) } != 0 {
+            return Err(io::Error::other("随机数生成失败"));
+        }
     }
-    if unsafe { BCryptGenRandom(0, bytes.as_mut_ptr(), bytes.len() as u32, 2) } != 0 {
-        return Err(io::Error::other("随机数生成失败"));
-    }
+    #[cfg(not(windows))]
+    fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .map_err(|_| io::Error::other("随机数生成失败"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 pub fn setup_script(unpair: bool) -> io::Result<String> {
