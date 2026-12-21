@@ -1,4 +1,4 @@
-//! GUI and command-line launcher. Windows launcher. The GUI and the legacy OpenSSH CLI share the same payload.
+//! GUI and command-line launcher for Windows and Linux. The GUI and the OpenSSH CLI share the same payload.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod autostart;
 mod credentials;
@@ -45,21 +45,85 @@ use std::{
 const RELAY: &str = include_str!("send-hand.py");
 const DRIVER: &[u8] = include_bytes!(env!("FRAME_PC_DRIVER"));
 const MANIFEST: &str = r#"{"name":"framecurl_link","directory":"","alwaysActivate":true,"resourceOnly":false,"hmd_presence":[],"loadPriority":-10}"#;
+#[cfg(windows)]
+const AUTO_EXE: &str = "FrameCurlAuto.exe";
+#[cfg(not(windows))]
+const AUTO_EXE: &str = "FrameCurlAuto";
+#[cfg(windows)]
+const DRIVER_FILE: &str = "bin/win64/driver_framecurl_link.dll";
+#[cfg(not(windows))]
+const DRIVER_FILE: &str = "bin/linux64/driver_framecurl_link.so";
+#[cfg(windows)]
+const BINARY_KEY: &str = "binary_path_windows";
+#[cfg(not(windows))]
+const BINARY_KEY: &str = "binary_path_linux";
+#[cfg(windows)]
 fn local() -> io::Result<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("找不到 LocalAppData"))
 }
-fn pc_dir() -> io::Result<PathBuf> {
-    Ok(local()?.join("FrameCurlLink"))
+// Holds openvr/openvrpaths.vrpath on Linux, like LocalAppData on Windows.
+#[cfg(not(windows))]
+fn local() -> io::Result<PathBuf> {
+    pairing::config()
 }
-fn reg() -> io::Result<PathBuf> {
+#[cfg(windows)]
+fn same_dir(s: &str, p: &std::path::Path) -> bool {
+    s.replace('/', "\\")
+        .trim_end_matches('\\')
+        .eq_ignore_ascii_case(&p.to_string_lossy())
+}
+#[cfg(not(windows))]
+fn same_dir(s: &str, p: &std::path::Path) -> bool {
+    !s.is_empty() && std::path::Path::new(s) == p
+}
+fn runtime() -> io::Result<PathBuf> {
     let raw = fs::read_to_string(local()?.join("openvr/openvrpaths.vrpath"))?;
     let config: serde_json::Value = serde_json::from_str(&raw)?;
     let path = config["runtime"][0]
         .as_str()
         .ok_or_else(|| io::Error::other("未找到 SteamVR 运行路径"))?;
-    let reg = PathBuf::from(path).join("bin/win64/vrpathreg.exe");
+    Ok(PathBuf::from(path))
+}
+#[cfg(windows)]
+fn openvr_lib() -> io::Result<PathBuf> {
+    Ok(reg()?.with_file_name("openvr_api.dll"))
+}
+#[cfg(not(windows))]
+fn openvr_lib() -> io::Result<PathBuf> {
+    reg()?;
+    Ok(runtime()?.join("bin/linux64/libopenvr_api.so"))
+}
+fn hide(_cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        _cmd.creation_flags(0x08000000);
+    }
+}
+#[cfg(windows)]
+fn ssh_client() -> Option<PathBuf> {
+    let ssh = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+        .join(r"System32\OpenSSH\ssh.exe");
+    ssh.is_file().then_some(ssh)
+}
+#[cfg(not(windows))]
+fn ssh_client() -> Option<PathBuf> {
+    ["/usr/bin/ssh", "/bin/ssh", "/run/current-system/sw/bin/ssh"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+}
+fn pc_dir() -> io::Result<PathBuf> {
+    Ok(local()?.join("FrameCurlLink"))
+}
+fn reg() -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    let reg = runtime()?.join("bin/win64/vrpathreg.exe");
+    // The wrapper sets up the SteamVR runtime libraries for the binary.
+    #[cfg(not(windows))]
+    let reg = runtime()?.join("bin/vrpathreg.sh");
     if reg.is_absolute() && reg.is_file() {
         Ok(reg)
     } else {
@@ -70,11 +134,9 @@ fn registered_driver(dir: &std::path::Path) -> io::Result<bool> {
     let meta: serde_json::Value =
         serde_json::from_slice(&fs::read(local()?.join("openvr/openvrpaths.vrpath"))?)?;
     Ok(meta["external_drivers"].as_array().is_some_and(|rows| {
-        rows.iter().filter_map(|row| row.as_str()).any(|s| {
-            s.replace('/', "\\")
-                .trim_end_matches('\\')
-                .eq_ignore_ascii_case(&dir.to_string_lossy())
-        })
+        rows.iter()
+            .filter_map(|row| row.as_str())
+            .any(|s| same_dir(s, dir))
     }))
 }
 fn pc_setup(remove: bool) -> io::Result<()> {
@@ -83,12 +145,12 @@ fn pc_setup(remove: bool) -> io::Result<()> {
 fn pc_setup_logged(remove: bool, log: impl Fn(String)) -> io::Result<()> {
     let tool = reg()?;
     let root = pc_dir()?.join("framecurl_link");
-    let dll = root.join("bin/win64/driver_framecurl_link.dll");
+    let dll = root.join(DRIVER_FILE);
     let manifest = root.join("driver.vrdrivermanifest");
     let invoke = |action: &str| -> io::Result<std::process::Output> {
-        use std::os::windows::process::CommandExt;
         let mut cmd = Command::new(&tool);
-        cmd.creation_flags(0x08000000).arg(action);
+        hide(&mut cmd);
+        cmd.arg(action);
         if action != "show" {
             cmd.arg(&root);
         }
@@ -134,13 +196,14 @@ fn pc_setup_logged(remove: bool, log: impl Fn(String)) -> io::Result<()> {
         // DLL may differ from the one in this installer.
         if !dll.try_exists()? || (!dll.is_symlink() && fs::remove_file(&dll).is_ok()) {
             fs::remove_file(&manifest)?;
-            for d in ["bin/win64", "bin", ""] {
+            let parent = std::path::Path::new(DRIVER_FILE).parent().unwrap();
+            for d in [parent, parent.parent().unwrap(), std::path::Path::new("")] {
                 let _ = fs::remove_dir(root.join(d));
             }
         }
         return Ok(());
     }
-    fs::create_dir_all(root.join("bin/win64"))?;
+    fs::create_dir_all(dll.parent().unwrap())?;
     if !manifest.exists() {
         fs::write(&manifest, MANIFEST)?;
     }
@@ -375,12 +438,17 @@ fn run() -> io::Result<()> {
     } else {
         "later"
     };
-    let ssh = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
-        .join(r"System32\OpenSSH\ssh.exe");
-    if !ssh.is_file() {
-        println!("需要 Windows 可选功能中的 OpenSSH 客户端。");
+    let Some(ssh) = ssh_client() else {
+        println!(
+            "{}",
+            if cfg!(windows) {
+                "需要 Windows 可选功能中的 OpenSSH 客户端。"
+            } else {
+                "需要 OpenSSH 客户端（ssh）。"
+            }
+        );
         return Ok(());
-    }
+    };
     println!("请在 OpenSSH 提示时核对头显指纹并输入密码。密码不会回显，本工具不保存密码。");
     if action == "pair" || action == "unpair" {
         return autostart::pair(ssh, ip, user, action == "unpair");
@@ -417,6 +485,7 @@ fn run() -> io::Result<()> {
     }
     Ok(())
 }
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn AttachConsole(pid: u32) -> i32;
@@ -432,6 +501,7 @@ fn main() {
         }
         return;
     }
+    #[cfg(windows)]
     unsafe {
         if AttachConsole(u32::MAX) == 0 && args[1] == "--cli" {
             AllocConsole();
