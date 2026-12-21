@@ -15,10 +15,22 @@ const DELAY: Duration = Duration::from_millis(18);
 // the interpolation window without requiring a switch to native poses.
 const SEGMENT: Duration = Duration::from_millis(75);
 const HOLD: Duration = Duration::from_millis(150);
+#[cfg(windows)]
 #[link(name = "winmm")]
 extern "system" {
     fn timeBeginPeriod(ms: u32) -> u32;
     fn timeEndPeriod(ms: u32) -> u32;
+}
+// Linux sleeps already have sub-millisecond resolution.
+#[cfg(not(windows))]
+#[allow(non_snake_case)]
+unsafe fn timeBeginPeriod(_: u32) -> u32 {
+    1
+}
+#[cfg(not(windows))]
+#[allow(non_snake_case)]
+unsafe fn timeEndPeriod(_: u32) -> u32 {
+    0
 }
 struct Timer(bool);
 impl Drop for Timer {

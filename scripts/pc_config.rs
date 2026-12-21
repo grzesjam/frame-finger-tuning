@@ -3,11 +3,31 @@
 use super::*;
 use serde_json::{json, Value};
 use std::path::Path;
+#[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
     System::Diagnostics::ToolHelp::*,
 };
 
+#[cfg(not(windows))]
+pub fn running() -> io::Result<bool> {
+    for entry in fs::read_dir("/proc")? {
+        let path = entry?.path();
+        if !path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            continue;
+        }
+        // The process may exit while it is being listed.
+        if fs::read_to_string(path.join("comm")).is_ok_and(|c| c.trim_end() == "vrserver") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+#[cfg(windows)]
 pub fn running() -> io::Result<bool> {
     server_pid().map(|pid|pid.is_some())
 }
@@ -112,9 +132,14 @@ fn replace(
     }
     res
 }
+#[cfg(windows)]
 fn same_path(a: &str, b: &str) -> bool {
     a.replace('/', "\\")
         .eq_ignore_ascii_case(&b.replace('/', "\\"))
+}
+#[cfg(not(windows))]
+fn same_path(a: &str, b: &str) -> bool {
+    !a.is_empty() && Path::new(a) == Path::new(b)
 }
 fn edit(
     cfg: &Path,

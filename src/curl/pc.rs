@@ -51,6 +51,7 @@ unsafe fn table<'a, T>(p: P) -> &'a T {
     &**p.cast::<*const T>()
 }
 use std::net::UdpSocket;
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn VirtualProtect(p: P, size: usize, access: u32, previous: *mut u32) -> i32;
@@ -58,6 +59,7 @@ extern "system" {
     fn GetModuleHandleW(name: *const u16) -> P;
     fn GetModuleFileNameW(module: P, buf: *mut u16, len: u32) -> u32;
 }
+#[cfg(windows)]
 #[repr(C)]
 #[derive(Default)]
 struct Page {
@@ -70,8 +72,20 @@ struct Page {
     access: u32,
     kind: u32,
 }
+#[cfg(windows)]
 fn dir() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("FrameCurlLink")
+}
+// Matches the installer: the OpenVR per-user config directory on Linux.
+#[cfg(not(windows))]
+fn dir() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+        })
+        .join("FrameCurlLink")
 }
 fn report(s: &str) -> bool {
     let root = dir();
@@ -461,6 +475,7 @@ unsafe extern "C" fn pose(this: P, h: u64, range: i32, bones: *const Bone, n: u3
     rc
 }
 // The verified SteamVR input table's data slot is the only writable location.
+#[cfg(windows)]
 unsafe fn connect(api: &Input005, attach: bool) -> bool {
     let field = &api.update_skeleton;
     let slot = ptr::from_ref(field) as P;
@@ -507,6 +522,78 @@ unsafe fn connect(api: &Input005, attach: bool) -> bool {
             let _ = field.compare_exchange(next, saved, AcqRel, Acquire);
         }
         VirtualProtect(slot, 8, old, &mut unused);
+        return false;
+    }
+    ok
+}
+#[cfg(not(windows))]
+extern "C" {
+    fn getpagesize() -> i32;
+    fn mprotect(addr: P, len: usize, prot: i32) -> i32;
+}
+// The mapping must belong to the vrserver executable with exactly these permissions.
+#[cfg(not(windows))]
+fn owned(maps: &str, exe: &str, p: usize, perms: &str) -> bool {
+    maps.lines().any(|l| {
+        let mut parts = l.split_whitespace();
+        let Some((a, b)) = parts.next().and_then(|s| s.split_once('-')) else {
+            return false;
+        };
+        parts.next() == Some(perms)
+            && parts.last() == Some(exe)
+            && usize::from_str_radix(a, 16).is_ok_and(|v| p >= v)
+            && usize::from_str_radix(b, 16).is_ok_and(|v| p < v)
+    })
+}
+#[cfg(not(windows))]
+fn server() -> Option<String> {
+    let exe = fs::read_link("/proc/self/exe").ok()?;
+    (exe.file_name()? == "vrserver").then(|| exe.to_str().map(String::from))?
+}
+// Same verification as the headset driver: the slot is in vrserver's read-only
+// relocated data and the original callback is in vrserver's code.
+#[cfg(not(windows))]
+unsafe fn connect(api: &Input005, attach: bool) -> bool {
+    let field = &api.update_skeleton;
+    let addr = ptr::from_ref(field) as usize;
+    let size = getpagesize() as usize;
+    let (Some(exe), Ok(maps)) = (server(), fs::read_to_string("/proc/self/maps")) else {
+        return false;
+    };
+    if !size.is_power_of_two()
+        || !owned(&maps, &exe, addr, "r--p")
+        || !owned(&maps, &exe, api.create_skeleton, "r-xp")
+    {
+        return false;
+    }
+    let saved = field.load(Acquire);
+    let ours = pose as *const () as usize;
+    let next = if attach {
+        if !owned(&maps, &exe, saved, "r-xp")
+            || PREV
+                .set(std::mem::transmute::<usize, Update>(saved))
+                .is_err()
+        {
+            return false;
+        }
+        ours
+    } else {
+        if saved != ours {
+            return false;
+        }
+        let Some(&f) = PREV.get() else { return false };
+        f as usize
+    };
+    let page = (addr & !(size - 1)) as P;
+    if mprotect(page, size, 3) != 0 {
+        return false;
+    }
+    let ok = field.compare_exchange(saved, next, AcqRel, Acquire).is_ok();
+    if mprotect(page, size, 1) != 0 {
+        if ok {
+            let _ = field.compare_exchange(next, saved, AcqRel, Acquire);
+        }
+        let _ = mprotect(page, size, 1);
         return false;
     }
     ok

@@ -24,8 +24,8 @@ impl State {
 }
 fn paths(root: &Path) -> [PathBuf; 4] {
     [
-        root.join("framecurl_link/bin/win64/driver_framecurl_link.dll"),
-        root.join("FrameCurlAuto.exe"),
+        root.join("framecurl_link").join(DRIVER_FILE),
+        root.join(AUTO_EXE),
         root.join("framecurl_link/driver.vrdrivermanifest"),
         root.join("framecurl-auto.vrmanifest"),
     ]
@@ -51,7 +51,7 @@ fn files_match(root: &Path) -> bool {
         && fs::read(driver).ok().as_deref() == Some(DRIVER)
         && fs::read(&relay).ok().as_deref() == Some(include_bytes!(env!("FRAME_AUTO")))
         && app["app_key"] == "frame.finger.tuning.autosync"
-        && app["binary_path_windows"]
+        && app[BINARY_KEY]
             .as_str()
             .is_some_and(|s| Path::new(s) == relay)
 }
