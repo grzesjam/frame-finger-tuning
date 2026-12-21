@@ -84,6 +84,15 @@ The headset filters each mapped finger and thumb position before generating the 
 
 ![PC setup and sync status with example addresses](docs/desktop-en.png)
 
+**Linux PC (x86-64).** The same launcher runs natively; build it as described in [Build and test](#build-and-test). Use the GUI or the CLI:
+
+```sh
+./FrameFingerTuning          # GUI
+./FrameFingerTuning --cli    # menu-driven install and pairing over the system OpenSSH client
+```
+
+Files live in `${XDG_CONFIG_HOME:-~/.config}/FrameCurlLink`. Without DPAPI, the pairing key is stored in a `0600` file in a `0700` directory. Save login uses the Secret Service keyring through `secret-tool` (libsecret). The GUI needs X11 or Wayland with `libxkbcommon`. New host fingerprints are confirmed with `zenity` or `kdialog`; without either, the GUI rejects them, so connect once with the CLI. The Linux PC side has not yet been tested against a real SteamVR and Steam Frame.
+
 **Privacy.** Discovery uses local hostname resolution, Steam broadcast history and the last pairing. A suggested address is not proof of identity. Save login is optional and uses Windows Credential Manager for the selected address and host fingerprint. Use **Forget login** to delete it. Pairing uses a separate secret protected with Windows DPAPI. Do not share your installed data folder.
 
 ## Calibrate in the headset
@@ -142,6 +151,16 @@ cargo fetch --locked
 ```
 
 The build runs tests and checks the embedded archive. Find the EXE under `build/windows/`. The older bootstrap script targets an upstream release. Use the build scripts above for this fork.
+
+On Linux x86-64, install Rust and Python 3. Build the headset archive on ARM64 as above, or copy it out of a release EXE of the same version:
+
+```sh
+cargo fetch --locked
+python3 scripts/extract-headset-package.py FrameFingerTuning-1.0.0.exe FrameFingerTuning-ARM64.tar.gz
+scripts/build-linux.sh FrameFingerTuning-ARM64.tar.gz
+```
+
+Find the launcher under `build/linux/`.
 
 [MIT license](LICENSE) · [Attribution](NOTICE.md) · [OpenVR license](third_party/openvr-driver/LICENSE) · [Third-party notices](scripts/THIRD-PARTY-NOTICES.txt)
 

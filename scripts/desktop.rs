@@ -363,10 +363,10 @@ fn logged_steamvr_version() -> String {
     }
     "unknown".into()
 }
-fn style(ctx: &e::Context) {
-    let mut f = e::FontDefinitions::default();
+#[cfg(windows)]
+fn cjk_font() -> Option<(Vec<u8>, u32)> {
     let fonts = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join("Fonts");
-    for name in [
+    [
         if language::code() == "ja" {
             "YuGothM.ttc"
         } else {
@@ -379,16 +379,64 @@ fn style(ctx: &e::Context) {
         "msjh.ttc",
         "meiryo.ttc",
         "msgothic.ttc",
-    ] {
-        if let Ok(bytes) = fs::read(fonts.join(name)) {
-            f.font_data
-                .insert("cn".into(), e::FontData::from_owned(bytes).into());
-            f.families
-                .get_mut(&e::FontFamily::Proportional)
-                .unwrap()
-                .insert(0, "cn".into());
-            break;
-        }
+    ]
+    .into_iter()
+    .find_map(|name| fs::read(fonts.join(name)).ok().map(|b| (b, 0)))
+}
+#[cfg(not(windows))]
+fn cjk_font() -> Option<(Vec<u8>, u32)> {
+    let lang = if language::code() == "ja" { "ja" } else { "zh-cn" };
+    // fontconfig knows the distribution layout and the face inside a collection.
+    let matched = std::process::Command::new("fc-match")
+        .args(["-f", "%{file}\n%{index}", &format!("sans:lang={lang}")])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            let s = String::from_utf8(o.stdout).ok()?;
+            let (file, index) = s.split_once('\n')?;
+            Some((PathBuf::from(file), index.trim().parse().unwrap_or(0)))
+        });
+    // Noto CJK collections order faces JP, KR, SC, TC, HK.
+    let noto = if lang == "ja" { 0 } else { 2 };
+    matched
+        .into_iter()
+        .chain(
+            [
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+            ]
+            .map(|p| (PathBuf::from(p), noto)),
+        )
+        .chain(
+            [
+                "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+                "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
+                "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+            ]
+            .map(|p| (PathBuf::from(p), 0)),
+        )
+        .find_map(|(path, index)| {
+            let bytes = fs::read(&path).ok()?;
+            // Skip a Latin-only fontconfig fallback; egui has its own.
+            let cjk = ["cjk", "wqy", "droidsansfallback", "han", "gothic", "mincho", "ipa", "source"];
+            let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+            cjk.iter().any(|k| name.contains(k)).then_some((bytes, index))
+        })
+}
+fn style(ctx: &e::Context) {
+    let mut f = e::FontDefinitions::default();
+    if let Some((bytes, index)) = cjk_font() {
+        let mut data = e::FontData::from_owned(bytes);
+        data.index = index;
+        f.font_data.insert("cn".into(), data.into());
+        f.families
+            .get_mut(&e::FontFamily::Proportional)
+            .unwrap()
+            .insert(0, "cn".into());
     }
     ctx.set_fonts(f);
     let mut v = e::Visuals::dark();
@@ -959,8 +1007,8 @@ impl Desk {
                 self.record("已忘记此地址的凭据。");
                 self.note("已忘记此地址的凭据。", GREEN);
             } else {
-                self.record("无法访问 Windows 凭据管理器。");
-                self.note("无法访问 Windows 凭据管理器。", RED);
+                self.record(credentials::UNAVAILABLE);
+                self.note(credentials::UNAVAILABLE, RED);
             }
             return;
         }
@@ -1232,7 +1280,7 @@ impl Desk {
                     2. * ACTION_WIDTH + GAP
                 };
                 save_toggle(ui, &mut self.save, width)
-                    .on_hover_text(tr("登录成功后仅保存在此 Windows 账户。"));
+                    .on_hover_text(tr(credentials::SAVE_HINT));
                 if self.stored && button(ui, "忘记凭据", ACTION_WIDTH, false) {
                     self.start("forget");
                 }
@@ -1683,7 +1731,7 @@ impl eframe::App for Desk {
                     label(
                         ui,
                         match act {
-                            "forget"=>"仅删除当前地址保存在 Windows 中的 SSH 凭据。",
+                            "forget"=>credentials::FORGET_HINT,
                             "pc_remove"=>"仅卸载电脑驱动与同步程序。同步会停止，保留本机配对、登录凭据和头显校准。",
                             "frame_remove"=>"将移除头显驱动并重启头显 SteamVR，串流会中断。仅保留本项目校准，清除上游旧配置。",
                             _=>"将移除双端驱动、本机配对及所选地址的凭据。头显 SteamVR 将重启并中断串流。仅保留本项目校准，清除上游旧配置。",
