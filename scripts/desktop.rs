@@ -192,7 +192,8 @@ impl Monitor {
         let rates = snapshot(&rp);
         let enabled = dir.join("auto.enabled").exists();
         let driver = dir
-            .join("framecurl_link/bin/win64/driver_framecurl_link.dll")
+            .join("framecurl_link")
+            .join(DRIVER_FILE)
             .is_file();
         let running = fresh(&dp, 5) && drv.contains(" ready devices=");
         let paired = dir.join("peer.bin").is_file();
