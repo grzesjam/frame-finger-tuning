@@ -9,28 +9,28 @@ use windows_sys::Win32::{
     System::Diagnostics::ToolHelp::*,
 };
 
-#[cfg(not(windows))]
 pub fn running() -> io::Result<bool> {
+    server_pid().map(|pid| pid.is_some())
+}
+#[cfg(not(windows))]
+pub fn server_pid() -> io::Result<Option<u32>> {
     for entry in fs::read_dir("/proc")? {
         let path = entry?.path();
-        if !path
+        let Some(pid) = path
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-        {
+            .and_then(|n| n.parse::<u32>().ok())
+        else {
             continue;
-        }
+        };
         // The process may exit while it is being listed.
         if fs::read_to_string(path.join("comm")).is_ok_and(|c| c.trim_end() == "vrserver") {
-            return Ok(true);
+            return Ok(Some(pid));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 #[cfg(windows)]
-pub fn running() -> io::Result<bool> {
-    server_pid().map(|pid|pid.is_some())
-}
 pub fn server_pid() -> io::Result<Option<u32>> {
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
