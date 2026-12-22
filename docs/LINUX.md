@@ -22,11 +22,11 @@ state.
 
 ## Get the files
 
-Download the `FrameFingerTuning-linux-x86_64` artifact from the latest successful
-**Actions → Linux build** run, then:
+Download `FrameFingerTuning-linux-x86_64.tar.gz` from the latest `<version>-L<build>` release
+(each successful **Actions → Linux build** run on `linux-pc-port` publishes one). You can also
+download the `FrameFingerTuning-linux-x86_64` artifact from the run and `unzip` it first. Then:
 
 ```sh
-unzip FrameFingerTuning-linux-x86_64.zip
 tar -xzf FrameFingerTuning-linux-x86_64.tar.gz
 cd FrameFingerTuning-linux-x86_64
 sha256sum -c SHA256SUMS.txt
