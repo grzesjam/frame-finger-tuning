@@ -125,6 +125,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    # Serialise releases so two runs can't pick the same build number.
+    concurrency:
+      group: linux-release
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -142,11 +146,15 @@ jobs:
           set -euo pipefail
           version=$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad Cargo version: $version" >&2; exit 1; }
-          tag="$version-L$GITHUB_RUN_NUMBER"
+          # Build numbers count per Cargo version: 1.1.0-L1, 1.1.0-L2, ..., 1.2.0-L1.
+          last=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name' \
+            | sed -n "s/^${version//./\\.}-L\([0-9]\+\)$/\1/p" | sort -n | tail -n1)
+          build=$(( ${last:-0} + 1 ))
+          tag="$version-L$build"
           cd assets
           sha256sum FrameFingerTuning-linux-x86_64.tar.gz FrameFingerTuning-ARM64.tar.gz > SHA256SUMS.txt
           {
-            echo "Linux build $GITHUB_RUN_NUMBER of $version from \`$GITHUB_SHA\`."
+            echo "Linux build $build of $version from \`$GITHUB_SHA\`."
             echo
             echo "See [docs/LINUX.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/LINUX.md) for deployment and removal."
             echo
