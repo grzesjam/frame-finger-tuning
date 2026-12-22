@@ -96,6 +96,7 @@ fn report(s: &str) -> bool {
 }
 // Report only the module name of a foreign skeleton callback in this
 // process. A module in the chain may still forward input correctly.
+#[cfg(windows)]
 unsafe fn callback_owner(api: &Input005) -> String {
     let current = api.update_skeleton.load(Acquire);
     if current == 0 || current == pose as *const () as usize {
@@ -549,6 +550,60 @@ fn owned(maps: &str, exe: &str, p: usize, perms: &str) -> bool {
 fn server() -> Option<String> {
     let exe = fs::read_link("/proc/self/exe").ok()?;
     (exe.file_name()? == "vrserver").then(|| exe.to_str().map(String::from))?
+}
+// File name of the shared object whose code mapping holds p, if it is a
+// plain-named library other than the server executable itself.
+#[cfg(not(windows))]
+fn module_at<'a>(maps: &'a str, exe: &str, p: usize) -> Option<&'a str> {
+    let path = maps.lines().find_map(|l| {
+        let mut parts = l.split_whitespace();
+        let (a, b) = parts.next()?.split_once('-')?;
+        let inside =
+            usize::from_str_radix(a, 16).ok()? <= p && p < usize::from_str_radix(b, 16).ok()?;
+        if !inside {
+            return None;
+        }
+        // A mapping without a path, or a path with spaces, is never accepted.
+        let fields: Vec<&str> = l.split_whitespace().collect();
+        Some((fields[1].contains('x') && fields.len() == 6).then(|| fields[5]))
+    })??;
+    let name = path.rsplit('/').next()?;
+    (path.starts_with('/')
+        && path != exe
+        && name.len() <= 64
+        && name.contains(".so")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+    .then_some(name)
+}
+#[cfg(not(windows))]
+unsafe fn callback_owner(api: &Input005) -> String {
+    let current = api.update_skeleton.load(Acquire);
+    if current == 0 || current == pose as *const () as usize {
+        return String::new();
+    }
+    let (Some(exe), Ok(maps)) = (server(), fs::read_to_string("/proc/self/maps")) else {
+        return String::new();
+    };
+    module_at(&maps, &exe, current)
+        .map(|name| format!(" skeleton_owner={name}"))
+        .unwrap_or_default()
+}
+#[cfg(not(windows))]
+#[test]
+fn foreign_callback_module() {
+    let exe = "/steam/bin/linux64/vrserver";
+    let maps = "1000-2000 r-xp 0 00:00 1 /steam/bin/linux64/vrserver
+3000-4000 r--p 0 00:00 2 /drv/bin/linux64/driver_smoother.so
+4000-5000 r-xp 0 00:00 2 /drv/bin/linux64/driver_smoother.so
+6000-7000 r-xp 0 00:00 0
+7000-8000 r-xp 0 00:00 3 /tmp/bad name.so
+";
+    assert_eq!(module_at(maps, exe, 0x4800), Some("driver_smoother.so"));
+    for p in [0x3800, 0x1800, 0x6800, 0x7800, 0x9000] {
+        assert_eq!(module_at(maps, exe, p), None);
+    }
 }
 // Same verification as the headset driver: the slot is in vrserver's read-only
 // relocated data and the original callback is in vrserver's code.
