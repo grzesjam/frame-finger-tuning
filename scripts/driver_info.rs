@@ -15,8 +15,13 @@ fn safe(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
+#[cfg(windows)]
 fn local_path(s: &str) -> bool {
     s.as_bytes().get(1) == Some(&b':') && Path::new(s).is_absolute()
+}
+#[cfg(not(windows))]
+fn local_path(s: &str) -> bool {
+    Path::new(s).is_absolute()
 }
 // Match user-reported names only as leads. A numeric prefix is a valid
 // SteamVR driver name. A directory alone never establishes ownership.
