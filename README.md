@@ -162,9 +162,9 @@ cargo fetch --locked
 scripts/build-linux.sh FrameFingerTuning-ARM64.tar.gz
 ```
 
-Find the launcher under `build/linux/`. The headset archive comes from `build-headset.sh` on ARM64. You can also copy it out of a release EXE of the same version with `python3 scripts/extract-headset-package.py FrameFingerTuning-1.1.0.exe`.
+Find the launcher under `build/linux/`. The headset archive comes from `build-headset.sh` on ARM64. You can also copy it out of a release EXE of the same version with `python3 scripts/extract-headset-package.py FrameFingerTuning-<version>.exe`.
 
-[`.github/workflows/linux.yml`](.github/workflows/linux.yml) builds the headset archive and the Linux PC package from source and uploads the PC package as the `FrameFingerTuning-linux-x86_64` artifact. Successful runs on `linux-pc-port` publish a `<version>-L<run number>` release (e.g. `1.1.0-L3`).
+[`.github/workflows/linux.yml`](.github/workflows/linux.yml) builds the headset archive and the Linux PC package from source and uploads the PC package as the `FrameFingerTuning-linux-x86_64` artifact. Successful runs on `linux-pc-port` publish a `<version>-L<build>` release (e.g. `1.1.0-L3`); the build number restarts at 1 for each Cargo version.
 
 [MIT license](LICENSE) · [Attribution](NOTICE.md) · [OpenVR license](third_party/openvr-driver/LICENSE) · [Third-party notices](scripts/THIRD-PARTY-NOTICES.txt)
 
