@@ -1,11 +1,32 @@
 //! The headset wire format stays unchanged. Only the final Windows
 //! loopback hop carries a boot-relative capture time in microseconds.
 #![allow(dead_code)]
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn QueryPerformanceCounter(t: *mut i64) -> i32;
     fn QueryPerformanceFrequency(t: *mut i64) -> i32;
 }
+#[cfg(not(windows))]
+#[repr(C)]
+struct Timespec {
+    sec: i64,
+    nsec: i64,
+}
+#[cfg(not(windows))]
+extern "C" {
+    fn clock_gettime(clock: i32, t: *mut Timespec) -> i32;
+}
+// CLOCK_MONOTONIC is shared by every process on the machine, like QPC.
+#[cfg(not(windows))]
+pub fn clock_us() -> u64 {
+    let mut t = Timespec { sec: 0, nsec: 0 };
+    unsafe {
+        clock_gettime(1, &mut t);
+    }
+    t.sec as u64 * 1_000_000 + t.nsec as u64 / 1000
+}
+#[cfg(windows)]
 pub fn clock_us() -> u64 {
     let (mut ticks, mut freq) = (0, 0);
     unsafe {

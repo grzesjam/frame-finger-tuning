@@ -5,12 +5,16 @@ use std::{
     ffi::c_void,
     fs,
     io::{self, Read},
-    os::windows::io::AsRawHandle,
     path::Path,
     sync::atomic::{AtomicU64, Ordering::*},
     time::SystemTime,
 };
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
+#[cfg(not(windows))]
+use std::os::fd::AsRawFd;
 type Handle = *mut c_void;
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn CreateFileMappingW(
@@ -24,6 +28,11 @@ extern "system" {
     fn MapViewOfFile(mapping: Handle, access: u32, hi: u32, lo: u32, size: usize) -> Handle;
     fn UnmapViewOfFile(view: Handle) -> i32;
     fn CloseHandle(handle: Handle) -> i32;
+}
+#[cfg(not(windows))]
+extern "C" {
+    fn mmap(addr: Handle, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> Handle;
+    fn munmap(addr: Handle, len: usize) -> i32;
 }
 const WORDS: usize = 128;
 #[repr(C)]
@@ -43,8 +52,13 @@ const SIZE: usize = std::mem::size_of::<Page>();
 pub struct Live(usize);
 impl Drop for Live {
     fn drop(&mut self) {
+        #[cfg(windows)]
         unsafe {
             UnmapViewOfFile(self.0 as Handle);
+        }
+        #[cfg(not(windows))]
+        unsafe {
+            munmap(self.0 as Handle, SIZE);
         }
     }
 }
@@ -59,6 +73,17 @@ impl Live {
         if file.metadata()?.len() != SIZE as u64 {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        #[cfg(not(windows))]
+        unsafe {
+            // PROT_READ | (PROT_WRITE), MAP_SHARED
+            let prot = if write { 3 } else { 1 };
+            let view = mmap(std::ptr::null_mut(), SIZE, prot, 1, file.as_raw_fd(), 0);
+            if view as isize == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self(view as usize))
+        }
+        #[cfg(windows)]
         unsafe {
             let h = CreateFileMappingW(
                 file.as_raw_handle(),
@@ -81,7 +106,7 @@ impl Live {
         }
     }
     fn page(&self) -> &Page {
-        // MapViewOfFile is page aligned, and the view is owned until Drop.
+        // MapViewOfFile and mmap are page aligned, and the view is owned until Drop.
         unsafe { &*(self.0 as *const Page) }
     }
     pub fn start(root: &Path, initial: &str) -> io::Result<Self> {
